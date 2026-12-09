@@ -67,6 +67,7 @@ import subprocess
 import numpy as np
 
 from fmip_radiance_batch import define_frequency_grid
+from pyarts.arts.convert import kaycm2freq
 
 
 # =============================================================================
@@ -83,28 +84,38 @@ config_path = script_dir.parent / "configs"
 # full longwave (wavenumber) grid -- same definition as fmip_radiance_batch.py
 # -----------------------------------------------------------------------------
 
-N_wvn = 200          # total number of wavenumbers of the full grid
-include_sensor_response = True  # extend range by the sensor response wvn axis
+use_limits=False
+
+fac=50
+if use_limits:
+    wvn_min = 2350.0                  # cm^-1
+    wvn_max = 2500.0                # cm^-1
+    N_wvn=int((wvn_max - wvn_min) * fac + 1)  # number of wavenumbers of the full grid
+else:
+    N_wvn = (2179)*fac + 1          # total number of wavenumbers of the full grid
+
+
+
 
 # -----------------------------------------------------------------------------
 # frequency chunking (the SLURM job dimension)
 # -----------------------------------------------------------------------------
-freq_per_chunk = 50  # number of frequencies per frequency chunk / job
+freq_per_chunk = 400  # number of frequencies per frequency chunk / job
 
 # -----------------------------------------------------------------------------
 # column subset / column chunking (looped INSIDE each job, as in
 # fmip_radiance_batch.py)
 # -----------------------------------------------------------------------------
 start_column = 0     # first (file order) column to process
-n_columns = 20       # number of columns to process
-chunk_size = 20      # number of columns per radiance_simulator_batch call
+n_columns = 20000       # number of columns to process
+chunk_size = 2000      # number of columns per radiance_simulator_batch call
 
 # angular grid, shared by every profile of every batch call
 N_za = 20            # number of zenith angles
 N_aa = 1             # number of azimuth angles
 
 # profile refinement (see fmip_radiance_batch.py)
-refine = False
+refine = True
 refinement_steps = 1
 points_added_per_step = 3
 
@@ -116,6 +127,9 @@ recalc_lut = False
 export_full_field = False   # also store the full (frequency, idx, lev, za, aa)
                             # cube in the chunk files
 
+export_TOA_field = False     # also store the TOA (frequency, idx, za, aa) field
+
+
 # FluxSimulator setup name BASE. Each frequency chunk uses
 # f"{setup_name}_{identifier}", so every chunk has its own LUT cache dir.
 setup_name = "fmip_radiance_batch_slurm"
@@ -124,7 +138,7 @@ setup_name = "fmip_radiance_batch_slurm"
 # results/RADIANCE/<run_name>/ (shared by all frequency chunks of this
 # launch), keeping different runs/configurations apart. Passed to the
 # sub-scripts through the config.
-output_setup_name = f"{setup_name}_iasi_los"
+output_setup_name = f"{setup_name}_newrun"
 run_name = f"{output_setup_name}_Nf{N_wvn}_Nza{N_za}"
 
 # SLURM job log files (*.out / *.err): Slurm writes them into the directory
@@ -145,7 +159,7 @@ use_slurm = None
 # arguments for sbatch_simple <partition> <jobname> <mem> <runtime>
 slurm_partition = "compute"
 slurm_mem = "128"            # GB per job
-slurm_runtime = "08:00:00"   # HH:MM:SS
+slurm_runtime = "02:30:00"   # HH:MM:SS
 
 # write the configs but do not start the jobs
 only_configs = False
@@ -159,8 +173,15 @@ def main():
     # -------------------------------------------------------------------------
     # full frequency grid and its chunking
     # -------------------------------------------------------------------------
-    f_grid, wvn_grid = define_frequency_grid(
-        N_wvn, include_sensor_response=include_sensor_response)
+
+    if use_limits:
+        include_sensor_response = False  # extend range by the sensor response wvn axis
+        wvn_grid = np.linspace(wvn_min, wvn_max, N_wvn)
+        f_grid = kaycm2freq(wvn_grid)
+    else:
+        include_sensor_response = True  # extend range by the sensor response wvn axis
+        f_grid, wvn_grid = define_frequency_grid(
+            N_wvn, include_sensor_response=include_sensor_response)
 
     n_f_chunks = int(np.ceil(len(f_grid) / freq_per_chunk))
 
@@ -231,6 +252,7 @@ def main():
             "points_added_per_step": int(points_added_per_step),
             "recalc_lut": bool(recalc_lut),
             "export_full_field": bool(export_full_field),
+            "export_TOA_field": bool(export_TOA_field),
             # results sub folder name shared by all chunks of this run
             "run_name": run_name,
         }

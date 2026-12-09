@@ -112,6 +112,7 @@ def simulate_frequency_chunk(config):
     points_added_per_step = int(config["points_added_per_step"])
     recalc_lut = bool(config["recalc_lut"])
     export_full_field = bool(config["export_full_field"])
+    export_TOA_field = bool(config["export_TOA_field"])
 
     # -------------------------------------------------------------------------
     # open the input data (same files as fmip_radiance_batch.py)
@@ -197,6 +198,8 @@ def simulate_frequency_chunk(config):
     print(f"  emission    : longwave/thermal, no sun, gas_scattering = False")
     print(f"  species     : {len(species_list_of_data)} in the data")
     print(f"  setup name  : {flxsim_setup}")
+    print(f"  export TOA field: {export_TOA_field}")
+    print(f"  export full field: {export_full_field}")
     print(f"  LUT cache   : {os.path.join(os.getcwd(), 'cache', flxsim_setup)}")
     print(f"  recalc LUT  : {recalc_lut}")
     print(f"  results     : {run_results_folder}")
@@ -369,6 +372,14 @@ def simulate_frequency_chunk(config):
             },
         )
         fax.add_iasi_los_metadata(ds, chunk_los)
+
+        if export_TOA_field:
+            # TOA spectral radiance field, (frequency, idx, zenith, azim)
+            ds["spectral_radiance_TOA_field"] = (
+                ["frequency", "idx", "zenith", "azimuth"],
+                field[:, :, -1, :, :].transpose(1, 0, 2, 3),
+                {"units": "W m^-2 Hz^-1 sr^-1"},
+            )
 
         if export_full_field:
             # full altitude-resolved cube, (frequency, idx, lev, zenith, azim),
