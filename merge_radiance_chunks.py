@@ -71,7 +71,7 @@ chunk_pattern = (f"Reference_radiance_TOA_Nf*_Nza*_{setup_base}_fchunk*.nc")
 # delete the frequency-chunk input files after a successful merge (the merged
 # outputs can always be re-derived from the chunk files, but not vice versa,
 # so this is opt-in -- set to True only when the cleanup is wanted)
-delete_chunk_files = False
+delete_chunk_files = True
 
 
 # =============================================================================
@@ -143,8 +143,14 @@ def main():
         # concatenate the radiance (and the frequency-dependent coords);
         # join="outer" because the chunk frequency grids differ by design
         # (pinned explicitly -- xarray will change the default to "exact")
+        if "spectral_radiance_TOA_field" in dss[0]:
+            varlist=["spectral_radiance_TOA", "spectral_radiance_TOA_field", "frequency", "wavenumber"]
+        else:
+            varlist=["spectral_radiance_TOA", "frequency", "wavenumber"]
+
+
         merged = xr.concat(
-            [ds[["spectral_radiance_TOA", "frequency", "wavenumber"]]
+            [ds[varlist]
              for ds in dss],
             dim="frequency",
             join="outer",

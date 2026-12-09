@@ -115,6 +115,11 @@ satdata_file = data_dir / "satdata.nc"
 # (normally only TOA slice is used, but enabling this may help with debugging)
 include_full_field = False
 
+# Whether to also convolve the TOA field on all angles
+# (frequency, idx, zenith, azimuth) if present in the input file
+# (exported by fmip_radiance_batch.py with export_toa_all_angles = True)
+include_toa_all_angles = True
+
 # Output options
 export_results = True
 export_convolved_radiance = False  # save the convolved radiance
@@ -347,6 +352,11 @@ def main():
             geometry_ref = geometry
         elif geometry != geometry_ref:
             raise ValueError(f"{radiance_file.name}: inconsistent viewing geometry")
+        spectral_radiance_toa_angles = None
+        if include_toa_all_angles and "spectral_radiance_TOA_all_angles" in radiance_ds:
+            spectral_radiance_toa_angles = (
+                radiance_ds["spectral_radiance_TOA_all_angles"].values
+            )
         zenith_angle = radiance_ds["spectral_radiance_TOA"].attrs.get("zenith_angle")
 
         n_wvn, n_idx = spectral_radiance_TOA.shape
@@ -390,6 +400,13 @@ def main():
             # frequency is axis 0 of the full cube as well
             spectral_radiance_field_convolved = fax.convolve_with_srf_to_channels(
                 spectral_radiance_field, channel_operator
+            )
+        if spectral_radiance_toa_angles is not None:
+            spectral_radiance_toa_angles_convolved = fax.convolve_with_srf_to_channels(
+                spectral_radiance_toa_angles, channel_operator
+            )
+            toa_angles_bt = fax.radiance2brightness_temp(
+                spectral_radiance_toa_angles_convolved, channel_wvn
             )
         t_conv_elapsed = time.time() - t_conv
         print(f"    Convolution completed in {t_conv_elapsed:.2f} s "
@@ -477,6 +494,26 @@ def main():
         for name in ("iasi_los", "viewing_zenith_angle"):
             if name in radiance_ds:
                 output_ds[name] = radiance_ds[name]
+
+        if spectral_radiance_toa_angles is not None:
+            dims = ["frequency", "idx", "zenith", "azimuth"]
+            if export_convolved_radiance:
+                output_ds["spectral_radiance_TOA_all_angles_convolved"] = (
+                    dims, spectral_radiance_toa_angles_convolved,
+                    {"units": "W m^-2 Hz^-1 sr^-1",
+                     "description": "TOA radiance on all angles after SRF "
+                                    "convolution, sensor channel grid"},
+                )
+            if export_brightness_temperature:
+                output_ds["brightness_temperature_TOA_all_angles"] = (
+                    dims, toa_angles_bt,
+                    {"units": "K",
+                     "description": "Brightness temperature of the TOA "
+                                    "radiance on all angles, sensor channel grid"},
+                )
+            for name in ("zenith", "azimuth"):
+                if name in radiance_ds.coords:
+                    output_ds = output_ds.assign_coords({name: radiance_ds[name]})
 
         if spectral_radiance_field is not None:
             # full cube, same layout as the input

@@ -131,7 +131,7 @@ plot_folder = script_dir.parent / "plot" / "comparison"
 # run sub folder of results/RADIANCE/ to compare against the observations
 # (run_name = <setup_name>_Nf<N_wvn>_Nza<N_za>, same constant as in
 # convolve_sensor_response.py; only that run's convolved files are used)
-run_name = "fmip_radiance_batch_slurm_Nf108951_Nza20"
+run_name = "fmip_radiance_batch_slurm_newrun_Nf108951_Nza20"
 results_folder = results_root / run_name
 
 # Input data files
@@ -309,9 +309,13 @@ def planck_frequency(nu, T):
         return c2_nu / np.expm1(h_nu / (k_B * T))
 
 
-def discover_convolved_chunks(results_folder, run_name):
+def discover_convolved_chunks(results_folder, run_name, scipy_method=False):
     """
     Sorted list of convolved chunk NetCDF files of one run, pinned to run_name.
+
+    scipy_method selects the products of convolve_sensor_response_scipy.py
+    (Reference_convolved_scipy_*); otherwise the fax-based products of
+    convolve_sensor_response.py are returned and the scipy files are excluded.
 
     The search covers the run sub folder selected by the run_name constant
     (results/RADIANCE/<run_name>/) recursively; only files whose names belong
@@ -332,11 +336,13 @@ def discover_convolved_chunks(results_folder, run_name):
     else:
         setup_name, nf_tag, nza_tag = run_name, None, None
 
-    pattern = str(results_folder / "**" / "Reference_convolved_*.nc")
+    prefix = "Reference_convolved_scipy_" if scipy_method else "Reference_convolved_"
+    pattern = str(results_folder / "**" / f"{prefix}*.nc")
     files = [
         pathlib.Path(f)
         for f in glob.glob(pattern, recursive=True)
-        if setup_name in pathlib.Path(f).name
+        if (scipy_method or "convolved_scipy_" not in pathlib.Path(f).name)
+        and setup_name in pathlib.Path(f).name
         and (nf_tag is None or nf_tag in pathlib.Path(f).name)
         and (nza_tag is None or nza_tag in pathlib.Path(f).name)
     ]
@@ -679,6 +685,48 @@ def plot_mean_spectra(wvn, sim_mean, sim_std, obs_mean, obs_std, symbol,
     ax_diff.set_xlabel("Wavenumber / cm$^{-1}$", fontproperties=font)
     ax_diff.set_xlim(wvn.min(), wvn.max())
 
+    fig.savefig(f"{out_base}.png", dpi=300)
+    fig.savefig(f"{out_base}.pdf")
+    plt.close(fig)
+
+
+def plot_method_comparison(wvn, stats_by_method, out_base):
+    """
+    Overlay of the convolution methods: brightness-temperature bias and RMSE
+    against the observations, and the method difference of the mean simulated
+    spectra (second method - first method).
+    """
+    labels = list(stats_by_method)
+    colors = [palette["sim"], palette["obs"]]
+    fig, spec = default_figure_gridspec(
+        rows=3, columns=1, width_in_cm=21.0, height_in_cm=18.0, hspace=0.45
+    )
+    panels = [
+        ("mean", "mean T$_B$ difference (sim \u2212 obs) / K"),
+        ("rmse", "RMSE of T$_B$ / K"),
+        ("method", f"mean T$_B$ ({labels[1]} \u2212 {labels[0]}) / K"),
+    ]
+    for k, (kind, ylab) in enumerate(panels):
+        ax, font = default_plot_format(fig.add_subplot(spec[k, :]))
+        if kind == "method":
+            diff = (stats_by_method[labels[1]]["fields"]["bt_sim"]["mean"]
+                    - stats_by_method[labels[0]]["fields"]["bt_sim"]["mean"])
+            ax.axhline(0.0, color="0.5", linewidth=0.6, zorder=2)
+            ax.plot(wvn, diff, color=palette["diff"], linewidth=line_width)
+        else:
+            if kind == "mean":
+                ax.axhline(0.0, color="0.5", linewidth=0.6, zorder=2)
+            for label, color in zip(labels, colors):
+                ax.plot(wvn, stats_by_method[label]["bt"][kind], color=color,
+                        linewidth=line_width, label=label)
+            ax.legend(loc="upper right", handlelength=1.6)
+        ax.set_ylabel(ylab, fontproperties=font)
+        if k == 0:
+            ax.set_title("Convolution method comparison", fontproperties=font)
+            annotate_spectral_features(ax, headroom=0.06)
+        if k == len(panels) - 1:
+            ax.set_xlabel("Wavenumber / cm$^{-1}$", fontproperties=font)
+        ax.set_xlim(wvn.min(), wvn.max())
     fig.savefig(f"{out_base}.png", dpi=300)
     fig.savefig(f"{out_base}.pdf")
     plt.close(fig)
@@ -1098,24 +1146,40 @@ def main():
             f"Set run_name to one of the available runs: "
             f"{', '.join(available) if available else '(none)'}"
         )
-    chunk_files = discover_convolved_chunks(results_folder, run_name)
-    if not chunk_files:
+    methods = {
+        run_name: discover_convolved_chunks(results_folder, run_name),
+        f"{run_name}_scipy": discover_convolved_chunks(
+            results_folder, run_name, scipy_method=True),
+    }
+    if not any(methods.values()):
         raise FileNotFoundError(
             f"No convolved output files (Reference_convolved_* belonging to "
             f"'{run_name}') found in {results_folder}. "
-            f"Run convolve_sensor_response.py first."
+            f"Run convolve_sensor_response.py and/or "
+            f"convolve_sensor_response_scipy.py first."
         )
 
-    stats = run_comparison(chunk_files, obs_Tb_values, wvn_obs, run_name,
-                           obs_idx=satdata["idx"].values)
+    all_stats = {}
+    for tag, chunk_files in methods.items():
+        if not chunk_files:
+            print(f"\nNo convolved files for {tag}; skipping.")
+            continue
+        stats = run_comparison(chunk_files, obs_Tb_values, wvn_obs, tag,
+                               obs_idx=satdata["idx"].values)
+        all_stats[tag] = stats
 
-    if export_stats:
-        export_stats(stats, wvn_obs,
-                     stats_folder / f"comparison_stats_{run_name}.nc")
+        if export_stats:
+            export_stats(stats, wvn_obs,
+                         stats_folder / f"comparison_stats_{tag}.nc")
 
-    if make_plots:
-        make_setup_plots(stats, wvn_obs)
-        print(f"  Figures written to {plot_folder}")
+        if make_plots:
+            make_setup_plots(stats, wvn_obs)
+            print(f"  Figures written to {plot_folder}")
+
+    if make_plots and len(all_stats) == 2:
+        plot_method_comparison(
+            wvn_obs, all_stats, plot_folder / f"fig_method_comparison_{run_name}")
+        print(f"  Method comparison figure written to {plot_folder}")
 
     satdata.close()
 

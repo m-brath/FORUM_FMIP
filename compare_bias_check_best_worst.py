@@ -96,7 +96,7 @@ stats_folder = script_dir.parent / "results" / "COMPARISON"
 plot_folder = script_dir.parent / "plot" / "comparison"
 
 # run sub folder of results/RADIANCE/ to compare
-run_name = "fmip_radiance_batch_slurm_iasi_bias_check_Nf7501_Nza20"
+run_name = "fmip_radiance_batch_slurm_newrun_Nf108951_Nza20"
 results_folder = results_root / run_name
 
 # convolved-file variant to use ("scipy" -> Reference_convolved_*scipy*.nc;
@@ -136,7 +136,11 @@ unit_rel_plain = "%"
 
 def discover_chunks(results_folder, run_name, convolution_tag):
     """Convolved chunk files of one run, optionally pinned to a variant tag."""
-    files = ccw.discover_convolved_chunks(results_folder, run_name)
+    files = (
+        ccw.discover_convolved_chunks(results_folder, run_name)
+        + ccw.discover_convolved_chunks(results_folder, run_name,
+                                        scipy_method=True)
+    )
     if convolution_tag:
         files = [f for f in files if convolution_tag in f.name]
     if not files:
