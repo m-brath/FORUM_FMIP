@@ -21,12 +21,16 @@ Behaviour
   and the same TOA extraction at each IASI LOS, interpolated in cosine zenith
   at the last level of the surface-first level axis.
 * The batch LUT is built for THIS chunk only: setup name
-  "<setup_base>_<identifier>" -> own cache dir <cwd>/cache/<setup>/, LUT
-  built on the chunk's sub frequency grid. Like fmip_radiance_batch.py it
+  "<output_setup_name>_<identifier>" -> own cache dir <cwd>/cache/<setup>/,
+  unique to this run configuration, LUT built on the chunk's sub frequency
+  grid. The worker re-derives this name from output_setup_name + identifier
+  as the single source of truth and rejects configs whose flxsim_setup does
+  not match. Like fmip_radiance_batch.py it
   is calculated from ALL atmospheres of the input file, so its state
   ranges (T/p/VMR nodes) are identical to the LUT of a single full-grid
   run and every frequency chunk sees the same node grid (recalc_lut in the
-  config forces a rebuild). The LUT cache is not shared between jobs, but
+  config forces a rebuild). The LUT cache is not shared between jobs, and
+  a cache belongs to exactly one output_setup_name, but
   the per-chunk LUTs are mutually consistent.
 * The column subset is simulated in column chunks exactly as in
   fmip_radiance_batch.py (one fresh FluxSimulator instance per chunk, LUT
@@ -91,10 +95,22 @@ def simulate_frequency_chunk(config):
     os.chdir(script_dir)
 
     identifier = config["identifier"]
-    flxsim_setup = config["flxsim_setup"]
     if config.get("viewing_geometry") != "iasi_los":
         raise ValueError("worker requires an IASI LOS config from the current launcher")
     output_setup_name = config["output_setup_name"]
+
+    # LUT cache key, re-derived here as the single source of truth: the
+    # chunk setup name contains the run's output_setup_name, so every LUT
+    # cache dir is unique and belongs to exactly one output_setup_name.
+    # Configs from an older launcher (cache key without output_setup_name)
+    # are rejected.
+    flxsim_setup = f"{output_setup_name}_{identifier}"
+    if config.get("flxsim_setup") not in (None, flxsim_setup):
+        raise ValueError(
+            f"config flxsim_setup {config['flxsim_setup']!r} does not match "
+            f"the run-keyed name {flxsim_setup!r}; regenerate the configs "
+            "with the current launcher"
+        )
 
     # All frequency chunks of the launch share this separate LOS run folder.
     run_name = config["run_name"]
@@ -290,8 +306,8 @@ def simulate_frequency_chunk(config):
         Flxsim.gas_scattering = False
 
         # recalc=False reads the LUT this job built up front for its own
-        # sub frequency grid (setup name is chunk-specific, so no other job
-        # can interfere)
+        # sub frequency grid (setup name is output_setup_name- and
+        # chunk-specific, so no other run or job can interfere)
         results = Flxsim.radiance_simulator_batch(
             atms,
             T_surfs,

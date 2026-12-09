@@ -19,8 +19,10 @@ Frequency chunking vs. the plain fmip_radiance_batch.py
   column subset / column chunking loop (as in fmip_radiance_batch.py) stays
   INSIDE each job (constants below are passed through the config).
 * LUT: each frequency chunk gets its OWN FluxSimulator setup name
-  (f"{setup_name}_{identifier}") and therefore its own LUT cache dir
-  <cwd>/cache/<setup_name>/. No LUT state is shared between parallel jobs.
+  (f"{output_setup_name}_{identifier}") and therefore its own LUT cache dir
+  <cwd>/cache/<output_setup_name>_<identifier>/. No LUT state is shared
+  between parallel jobs, and no LUT cache is shared between different
+  output_setup_names.
   The per-chunk LUT is built by the job itself, from the columns that job
   simulates, on the job's sub-frequency grid.
 * Output: results/RADIANCE/<run_name>/Reference_radiance_TOA_Nf<N_chunk>_...
@@ -51,10 +53,13 @@ Set use_slurm to force either mode.
 Environment (mamba/conda): pyarts (pyarts 2.6 + FluxSimulator, NOT pyarts3).
 Run from the scripts/ directory (LUT cache: <cwd>/cache/<setup_name>/).
 
-LUT cache note: cache dirs are keyed by the per-chunk setup name, which
-contains the frequency range and chunk count. Changing N_wvn or
-freq_per_chunk changes the identifiers -> new cache dirs. Delete
-scripts/cache/<setup>*/ manually if the spectrum or species setup changed.
+LUT cache note: cache dirs are keyed by the per-chunk setup name
+"<output_setup_name>_<identifier>", which contains the run's
+output_setup_name plus the frequency range and chunk count, so every run
+configuration owns its LUT caches exclusively. Changing output_setup_name,
+N_wvn or freq_per_chunk changes the identifiers -> new cache dirs. Delete
+scripts/cache/<output_setup_name>_*/ manually if the spectrum or species
+setup changed within one output_setup_name.
 """
 
 import os
@@ -130,8 +135,10 @@ export_full_field = False   # also store the full (frequency, idx, lev, za, aa)
 export_TOA_field = False     # also store the TOA (frequency, idx, za, aa) field
 
 
-# FluxSimulator setup name BASE. Each frequency chunk uses
-# f"{setup_name}_{identifier}", so every chunk has its own LUT cache dir.
+# FluxSimulator setup name BASE label (used only to build output_setup_name
+# below). Each frequency chunk uses the cache key
+# f"{output_setup_name}_{identifier}", so every chunk of every run has its
+# own, unique LUT cache dir.
 setup_name = "fmip_radiance_batch_slurm"
 
 # Run identity: every launch writes its results into the sub folder
@@ -238,8 +245,10 @@ def main():
         config = {
             "f_grid": [float(f) for f in sub_f_grid],
             "identifier": identifier,
-            # FluxSimulator setup of this chunk -> own LUT cache dir
-            "flxsim_setup": f"{setup_name}_{identifier}",
+            # FluxSimulator setup of this chunk -> own LUT cache dir, keyed
+            # by the run's output_setup_name (fmip_radiance_slurm_sub.py
+            # re-derives this name and rejects configs that do not match)
+            "flxsim_setup": f"{output_setup_name}_{identifier}",
             "output_setup_name": output_setup_name,
             "viewing_geometry": "iasi_los",
             "start_column": int(start_column),

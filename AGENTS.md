@@ -100,19 +100,26 @@ The project does not use pyarts3 (the former pyarts3 scripts
   (*.out/*.err) are written to `results/RADIANCE/<run_name>/logs/` (the
   launcher submits `sbatch_simple` from that folder, since Slurm puts job
   logs in the submission directory; never pollute `scripts/`).
-- **LUT cache**: built up front from *all* atmospheres in the input file. If the
-  spectrum or species setup changes, delete `scripts/cache/<setup_name>/` (or set
-  `recalc_lut = True`) or results will be silently wrong.
+- **LUT cache**: the FluxSimulator setup name (= cache dir name) is the run's
+  `output_setup_name` (plain batch) or `output_setup_name` + frequency-chunk id
+  (SLURM runs) — every run configuration owns its LUT caches exclusively, so a
+  new `output_setup_name` can never silently reuse another configuration's LUT.
+  The LUT is built up front from *all* atmospheres in the input file. If the
+  spectrum or species setup changes *within* one `output_setup_name`, delete
+  `scripts/cache/<output_setup_name>*/` (or set `recalc_lut = True`) or results
+  will be silently wrong.
 - **Frequency-chunked SLURM runs** (`fmip_radiance_slurm_main.py` /
   `_sub.py`): each frequency chunk gets its own FluxSimulator setup name
-  `<setup_base>_<fchunk…>` and therefore its own LUT cache dir. The per-chunk
+  `<output_setup_name>_<fchunk…>` and therefore its own LUT cache dir (the
+  worker re-derives this name from the config's `output_setup_name` + chunk
+  identifier and rejects configs from an older launcher). The per-chunk
   LUT is built by the job itself, on its sub-frequency grid but from *all*
   atmospheres of the input file (like the plain benchmark) — LUT node grids
   do not depend on `f_grid`, so all chunk LUTs and the non-chunked run share
   identical state ranges and results agree with a single full-grid run.
-  Changing `N_wvn` or `freq_per_chunk` changes the identifiers → new cache
-  dirs. The sub-scripts pin their cwd to `scripts/` so the cache location is
-  identical on levante and locally.
+  Changing `output_setup_name`, `N_wvn` or `freq_per_chunk` changes the
+  identifiers → new cache dirs. The sub-scripts pin their cwd to `scripts/`
+  so the cache location is identical on levante and locally.
 - **SRF convolution runs on the sensor grid**: `convolve_sensor_response.py` /
   `convolve_sensor_response_bt.py` evaluate the SRF as a unit-sum weighted
   average directly at the IASI channel centres (channel grid = `wvn` of

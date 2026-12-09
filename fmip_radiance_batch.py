@@ -54,16 +54,22 @@ Notes
   column subset / chunks) via get_lookuptableBatch, so its temperature /
   pressure / VMR state ranges are wide enough for any selection. Later chunk
   instances only read the stored LUT (set recalc_lut=True in the edit section
-  to force a rebuild). Cache location: <cwd>/cache/<setup_name>/ (default;
-  same for the presimulation and every chunk instance, because the whole
-  batch shares setup_name = fmip_radiance_batch). Delete the cache folder
-  manually to force a rebuild if the spectrum or species setup is changed.
+  to force a rebuild). Cache location: <cwd>/cache/<output_setup_name>/
+  (default; same for the presimulation and every chunk instance, because the
+  whole batch shares the LUT setup name lut_setup_name = output_setup_name).
+  The cache key therefore contains the full run identity: every
+  run/configuration owns its LUT cache exclusively, and a LUT is never
+  silently shared with a different output_setup_name. Delete the cache
+  folder manually to force a rebuild if the spectrum or species setup is
+  changed within one output_setup_name.
 * Output: every run writes to its own sub folder
   results/RADIANCE/<run_name>/ with run_name =
   <setup_name>_iasi_los_Nf<N_wvn>_Nza<N_za>, separate from older nadir runs.
   The signed observation angle and ARTS viewing zenith are recorded per idx.
-  The LUT setup name is unchanged. The LOS assumes azimuth independence and
-  requires the single-azimuth, no-sun, no-scattering configuration.
+  The LUT cache is keyed by output_setup_name, so this LOS run has its own
+  LUT and does not share one with the former nadir configuration. The LOS
+  assumes azimuth independence and requires the single-azimuth, no-sun,
+  no-scattering configuration.
 * Radiance units: the stored radiance is the raw ARTS/DISORT spectral
   radiance (W m^-2 Hz^-1 sr^-1). Confirm against a first run and adjust the
   NetCDF attribute if your convention differs.
@@ -130,8 +136,8 @@ export_full_field = False   # also store the full (frequency, idx, lev, zenith,
 # If False, the stored LUT is used when one exists; a LUT is only calculated
 # from scratch if the cache does not contain one yet. Because the LUT is
 # calculated up front from ALL input atmospheres (see below), a stored LUT
-# is always wide enough. Delete <cwd>/cache/<setup_name>/ manually if the
-# spectrum or species setup has changed.
+# is always wide enough. Delete <cwd>/cache/<output_setup_name>/ manually if
+# the spectrum or species setup has changed.
 recalc_lut = False
 
 # -----------------------------------------------------------------------------
@@ -145,19 +151,25 @@ refinement_steps = 1        # number of refinement passes
 points_added_per_step = 3   # points inserted per interval / pass
                             # (43 levels -> (43-1)*(2+1)**3+1 = 1135 levels)
 
-# FluxSimulator setup name.
-# A NEW setup name -> its own LUT cache dir <cwd>/cache/<setup_name>/ is
-# used; nothing is shared with the fmip_batch (flux) cache.
+# FluxSimulator setup name BASE label: used only to build the run identity
+# output_setup_name below (the LUT cache key).
 setup_name = "fmip_radiance_batch"
 
 # -----------------------------------------------------------------------------
 # results folder: every run/configuration gets its own sub folder of
 # results/RADIANCE/, named after the run identity
-# (FluxSimulator setup name + frequency/angular grid)
+# (output_setup_name + frequency/angular grid)
 # -----------------------------------------------------------------------------
 output_setup_name = f"{setup_name}_iasi_los"
 run_name = f"{output_setup_name}_Nf{N_wvn}_Nza{N_za}"
 results_folder = (script_dir.parent / "results" / "RADIANCE" / run_name)
+
+# LUT cache key: the FluxSimulator setup name of the batch LUT and of every
+# chunk instance is the run's output_setup_name -> own LUT cache dir
+# <cwd>/cache/<output_setup_name>/, unique to this run configuration (a new
+# output_setup_name gets a fresh cache; nothing is shared with the fmip_batch
+# (flux) cache or with any other radiance run).
+lut_setup_name = output_setup_name
 
 
 # =============================================================================
@@ -474,8 +486,8 @@ def main():
     print(f"  angular     : N_za = {N_za}, N_aa = {N_aa}")
     print(f"  emission    : longwave/thermal, no sun, gas_scattering = False")
     print(f"  species     : {len(species_list_of_data)} in the data")
-    print(f"  setup name  : {setup_name}")
-    print(f"  LUT cache   : {os.path.join(os.getcwd(), 'cache', setup_name)}")
+    print(f"  setup name  : {lut_setup_name}")
+    print(f"  LUT cache   : {os.path.join(os.getcwd(), 'cache', lut_setup_name)}")
     print(f"  recalc LUT  : {recalc_lut}")
     print(f"  results     : {results_folder}")
     print("=" * 70)
@@ -513,7 +525,7 @@ def main():
     # mixing ratios) cover any possible chunk/selection. recalc_lut (edit
     # section) forces a rebuild of any stored LUT.
     t_lut = time.time()
-    Flxsim_lut = fsm.FluxSimulator(setup_name)
+    Flxsim_lut = fsm.FluxSimulator(lut_setup_name)
     Flxsim_lut.set_frequency_grid(f_grid)
 
     # data species added to the FluxSimulator defaults
@@ -560,7 +572,7 @@ def main():
         # FluxSimulator setup (fresh instance per chunk, see module docstring)
         # ---------------------------------------------------------------------
         t_chunk = time.time()
-        Flxsim = fsm.FluxSimulator(setup_name)
+        Flxsim = fsm.FluxSimulator(lut_setup_name)
         Flxsim.set_frequency_grid(f_grid)
 
         # data species added to the FluxSimulator defaults
