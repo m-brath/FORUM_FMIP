@@ -82,6 +82,7 @@ import sys
 import json
 import time
 import pathlib
+import traceback
 
 import numpy as np
 import xarray as xr
@@ -286,6 +287,10 @@ def simulate_frequency_chunk(config):
                 f"the LUT ready marker {marker_file} exists but the LUT "
                 f"cache directory {lut_cache_dir} is missing or empty -- "
                 "delete the marker and rerun the lut phase for this chunk")
+
+    # fresh attempt: clear the failure marker of a previous attempt (the
+    # launcher treats a .failed next to a missing .done as a hard failure)
+    marker_file.with_name(f"{identifier}.failed").unlink(missing_ok=True)
 
     # -------------------------------------------------------------------------
     # open the input data (same files as fmip_radiance_batch.py)
@@ -677,7 +682,24 @@ if __name__ == "__main__":
     print("\n...start calculating")
     print(config_file)
 
-    simulate_frequency_chunk(config)
+    try:
+        simulate_frequency_chunk(config)
+    except Exception:
+        # leave a failure report for the LUT phase so the launcher (phase
+        # "all") can abort its marker wait instead of waiting forever
+        try:
+            if config.get("phase") == "lut":
+                failed = (results_folder / config["run_name"] / "lut_ready"
+                          / f"{config['identifier']}.failed")
+                atomic_write_text(
+                    f"lut phase FAILED at "
+                    f"{time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+                    f"config: {config_file}\n\n"
+                    f"{traceback.format_exc()}",
+                    failed)
+        except Exception:
+            print("could not write the .failed marker")
+        raise
 
     print("\n...done calculating")
     print("______________________________________________________________________\n")
