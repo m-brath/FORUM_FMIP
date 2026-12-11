@@ -45,11 +45,16 @@ ecs_dataAddMeanAir bath, order 2 (Y + G + DV), the only ECS path defined
 for CO2 (ByRovibLinearDipoleLineMixing).  The mechanism is validated in
 co2_lmix_rosenkranz_test.py; here it is applied over the full IASI+SRF
 window, i.e. to the CO2-626 nu4 AND nu3 branches.  The sharded build and
-its reassembly are implemented in fmip_radiance_lmix_catalog.py; the tree
-name encodes the adaptation constants, the padded window AND the part
-count, so a changed setup can never silently reuse an old tree.  The
-partition wall-time limit here is 8 h; with 20 part jobs a part adapts
-only ~1/20 of the selected bands, far below the limit.
+its reassembly are implemented in fmip_radiance_lmix_catalog.py.  The
+shadow tree is RUN-SPECIFIC: it lives in its own sub folder
+results/LMIX_TEST/<run_name>/ (like the radiance products) so every run
+has its own catalog, and its name additionally encodes the adaptation
+constants, the padded window AND the part count, so a changed setup can
+never silently reuse an old tree.  Note the consequence: a rerun under a
+DIFFERENT run_name rebuilds the catalog even if the adaptation constants
+are identical (~30 min with 20 part jobs).  The partition wall-time limit
+here is 8 h; with 20 part jobs a part adapts only ~1/20 of the selected
+bands, far below the limit.
 
 Difference to the plain launcher
 --------------------------------
@@ -287,12 +292,16 @@ def main():
     n_to_run = n_columns
 
     # -------------------------------------------------------------------------
-    # shadow catalog tree (name encodes adaptation constants, padded window
-    # and part count so no stale tree can be reused)
+    # shadow catalog tree (RUN-SPECIFIC: it lives in its own sub folder
+    # results/LMIX_TEST/<run_name>/, so every run has an unambiguously
+    # assigned catalog; the tree name additionally encodes the adaptation
+    # constants, padded window and part count so no stale tree can be
+    # reused even within one run folder)
     # -------------------------------------------------------------------------
     wvn_lo = float(wvn_grid.min()) - adapt_wvn_pad
     wvn_hi = float(wvn_grid.max()) + adapt_wvn_pad
     shadow = (lmix_results_base
+              / run_name
               / f"catdata_{lmix_tag}"
               f"_o{adapt_order}_p{int(round(adapt_pressure / 1e3))}kPa"
               f"_T{int(round(adapt_tgrid[0]))}-{int(round(adapt_tgrid[-1]))}"
@@ -445,6 +454,8 @@ def main():
     joblist = []
 
     def launch(script_name, cfg_filename, jobname):
+        if only_configs:
+            return
         python_str = [sys.executable, str(script_dir / script_name),
                       str(cfg_filename)]
         if slurm_mode:
