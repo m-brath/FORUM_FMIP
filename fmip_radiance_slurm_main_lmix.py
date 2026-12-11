@@ -52,9 +52,11 @@ has its own catalog, and its name additionally encodes the adaptation
 constants, the padded window AND the part count, so a changed setup can
 never silently reuse an old tree.  Note the consequence: a rerun under a
 DIFFERENT run_name rebuilds the catalog even if the adaptation constants
-are identical (~30 min with 20 part jobs).  The partition wall-time limit
-here is 8 h; with 20 part jobs a part adapts only ~1/20 of the selected
-bands, far below the limit.
+are identical (~30 min with 20 part jobs).  Every stage runs with its own
+wall-time constant (slurm_runtime_catalog for the part/combine jobs,
+slurm_runtime_lut and slurm_runtime_radiance for the chunk jobs); with 20
+part jobs a part adapts only ~1/20 of the selected bands, far below even
+the catalog budget.
 
 Difference to the plain launcher
 --------------------------------
@@ -232,11 +234,20 @@ use_slurm = None
 
 # arguments for sbatch_simple <partition> <jobname> <mem> <runtime>
 # NOTE: the partition wall-time limit here is 8 h; every stage (catalog
-# part, combine, LUT, radiance) runs as its own job with the full budget,
-# and killed radiance jobs are resumed by rerunning the launcher.
+# part, combine, LUT, radiance) runs as its own job with its OWN runtime
+# below, and killed radiance jobs are resumed by rerunning the launcher.
 slurm_partition = "compute"
 slurm_mem = "128"            # GB per job
-slurm_runtime = "08:00:00"   # HH:MM:SS
+
+# per-stage SLURM wall times (HH:MM:SS):
+# catalog part/combine jobs: measured part time is ~5-15 min (20-way split
+# of ~1800 bands), so this is a generous multiple; raise if the first run
+# reports much slower adaptation on the compute nodes
+slurm_runtime_catalog = "02:00:00"
+# per-chunk LUT jobs (built from ALL atmospheres of the input file)
+slurm_runtime_lut = "08:00:00"
+# per-chunk radiance simulation jobs (killed jobs resume via skip-if-exists)
+slurm_runtime_radiance = "08:00:00"
 
 # write the configs but do not start any jobs
 only_configs = False
@@ -345,7 +356,7 @@ def main():
     print(f"  configs     : {config_path / run_name}")
     print(f"  slurm logs  : {slurm_logs_dir}")
     print(f"  dispatch    : "
-          f"{'sbatch_simple (' + slurm_partition + ', ' + slurm_runtime + ')' if slurm_mode else 'direct sequential run'}")
+          f"{'sbatch_simple (' + slurm_partition + ', catalog ' + slurm_runtime_catalog + ' / lut ' + slurm_runtime_lut + ' / sim ' + slurm_runtime_radiance + ')' if slurm_mode else 'direct sequential run'}")
     print("=" * 70)
 
     # -------------------------------------------------------------------------
@@ -453,7 +464,7 @@ def main():
     # -------------------------------------------------------------------------
     joblist = []
 
-    def launch(script_name, cfg_filename, jobname):
+    def launch(script_name, cfg_filename, jobname, slurm_runtime):
         if only_configs:
             return
         python_str = [sys.executable, str(script_dir / script_name),
@@ -515,7 +526,8 @@ def main():
                   "(only_configs)\n")
         else:
             for cfg_file, jobname in catalog_configs:
-                launch("fmip_radiance_lmix_catalog.py", cfg_file, jobname)
+                launch("fmip_radiance_lmix_catalog.py", cfg_file, jobname,
+                       slurm_runtime_catalog)
             wait_for(
                 f"catalog part jobs ({parts_dir})",
                 [(parts_dir / f"part{k:03d}.done",
@@ -523,7 +535,7 @@ def main():
                  for k in range(catalog_parts)],
             )
             launch("fmip_radiance_lmix_catalog.py", combine_cfg_file,
-                   f"rad_lmix_comb_{setup_name}")
+                   f"rad_lmix_comb_{setup_name}", slurm_runtime_catalog)
             wait_for(f"catalog combine ({shadow})",
                      [(shadow / ".ready", shadow / "combine.failed")])
             print()
@@ -534,7 +546,7 @@ def main():
     if phase in ("lut", "all"):
         for (i, identifier, lut_cfg_file, sim_cfg_file) in chunks:
             launch("fmip_radiance_slurm_sub_lmix.py", lut_cfg_file,
-                   f"rad_lmix_lut_{i:05d}_{setup_name}")
+                   f"rad_lmix_lut_{i:05d}_{setup_name}", slurm_runtime_lut)
 
         if phase == "all" and not only_configs:
             lut_ready_dir = run_results_dir / "lut_ready"
@@ -552,7 +564,8 @@ def main():
     if phase in ("radiance", "all"):
         for (i, identifier, lut_cfg_file, sim_cfg_file) in chunks:
             launch("fmip_radiance_slurm_sub_lmix.py", sim_cfg_file,
-                   f"rad_lmix_sim_{i:05d}_{setup_name}")
+                   f"rad_lmix_sim_{i:05d}_{setup_name}",
+                   slurm_runtime_radiance)
 
     print("Jobs send to queue:" if slurm_mode else "Jobs run:")
     for job in joblist:
