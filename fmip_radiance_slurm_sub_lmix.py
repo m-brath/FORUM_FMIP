@@ -610,8 +610,10 @@ def simulate_frequency_chunk(config):
         )
         fax.add_iasi_los_metadata(ds, chunk_los)
 
-        # provenance of the line-mixing setup (as passed by the launcher)
-        ds.attrs = {
+        # provenance of the line-mixing setup (as passed by the launcher) --
+        # update, not assignment: the viewing-geometry provenance written by
+        # add_iasi_los_metadata above must survive
+        ds.attrs.update({
             "title": "FMIP batch spectral-radiance (TOA) -- CO2 ECS "
                      f"line-mixing run, chunk {identifier}",
             "lmix_variant": str(lmix_tag),
@@ -633,7 +635,7 @@ def simulate_frequency_chunk(config):
                                     "Rosenkranz Y/DV not officially "
                                     "supported, see co2_lmix_rosenkranz_test.py",
             "setup_name": flxsim_setup,
-        }
+        })
 
         if export_TOA_field:
             # TOA spectral radiance field, (frequency, idx, zenith, azim)
